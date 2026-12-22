@@ -6,6 +6,7 @@ from app.api import predict, search
 app = FastAPI(
     title=settings.API_TITLE,
     version=settings.API_VERSION,
+    description="Semantic Duplicate Question Detection & Hybrid Retrieval System",
 )
 
 # CORS middleware

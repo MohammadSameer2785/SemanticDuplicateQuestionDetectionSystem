@@ -1,220 +1,190 @@
-# Semantic Duplicate Question Detection & Retrieval System
+# Semantic Duplicate Question Detection & Hybrid Retrieval System
 
-A comprehensive NLP system for detecting semantically duplicate questions using modern techniques including Sentence Transformers, vector databases, and cross-encoder reranking.
+An end-to-end NLP and information retrieval system for detecting semantically duplicate questions on the Quora Question Pairs dataset using **Bi-Encoder embeddings (`all-MiniLM-L6-v2`)**, **ChromaDB**, **BM25**, **Reciprocal Rank Fusion (RRF)**, and **Cross-Encoder reranking (`ms-marco-MiniLM-L-6-v2`)**.
 
-## 🎯 Project Overview
+---
 
-This system takes a user question and:
-1. Preprocesses the text
-2. Generates sentence embeddings
-3. Performs vector search to retrieve similar questions
-4. Reranks results using a Cross-Encoder
-5. Classifies whether questions are duplicates
-6. Returns confidence scores and top similar questions
-
-## 🏗️ Architecture
+## Architecture
 
 ```
-User Question
-    ↓
-Preprocessing
-    ↓
-Sentence Embedding
-    ↓
-Vector Search (ChromaDB)
-    ↓
-Retrieve similar questions
-    ↓
-Cross-Encoder Reranking
-    ↓
-Duplicate Classification
-    ↓
-Confidence Score
-    ↓
-Top similar questions
+User Question(s)
+    │
+    ├──► [Pairwise Compare] (/api/compare)
+    │       ├── Bi-Encoder Cosine Similarity (all-MiniLM-L6-v2)
+    │       └── Cross-Encoder Probability (ms-marco-MiniLM-L-6-v2)
+    │
+    └──► [Corpus Search / Duplicate Check] (/api/predict, /api/search)
+            ├── Dense Vector Search (ChromaDB) ──┐
+            ├── Lexical Search (BM25 + NLTK)  ──┴──► Reciprocal Rank Fusion (RRF)
+            │
+            └──► Cross-Encoder Reranking (ms-marco-MiniLM-L-6-v2)
+                    └──► Duplicate Verdict, Confidence Score & Top Matches
 ```
 
-## 📁 Project Structure
+---
+
+## Project Structure
 
 ```
 ├── backend/
 │   ├── app/
-│   │   ├── main.py              # FastAPI application
-│   │   ├── config.py            # Configuration settings
+│   │   ├── main.py                  # FastAPI application & CORS setup
+│   │   ├── config.py                # Pydantic settings & paths
 │   │   ├── api/
-│   │   │   ├── predict.py       # /predict endpoint
-│   │   │   └── search.py        # /search endpoint
+│   │   │   ├── predict.py           # /api/predict and /api/compare
+│   │   │   └── search.py            # /api/search and /api/stats
+│   │   ├── services/
+│   │   │   └── pipeline.py          # Unified lazy-loaded retrieval & reranking pipeline
 │   │   ├── preprocessing/
-│   │   │   └── text.py          # Text preprocessing
-│   │   ├── models/
+│   │   │   └── text.py              # NLTK / spaCy text cleaning & lemmatization
 │   │   ├── embeddings/
-│   │   │   └── encoder.py       # Sentence encoder
+│   │   │   └── encoder.py           # SentenceTransformer Bi-Encoder wrapper
 │   │   ├── retrieval/
-│   │   │   ├── chroma.py        # ChromaDB vector search
-│   │   │   ├── bm25.py          # BM25 search
-│   │   │   ├── hybrid.py        # Hybrid search
-│   │   │   └── rrf.py           # Reciprocal Rank Fusion
+│   │   │   ├── chroma.py            # ChromaDB vector retriever
+│   │   │   ├── bm25.py              # BM25 lexical retriever
+│   │   │   ├── hybrid.py            # Hybrid retriever (Vector + BM25)
+│   │   │   └── rrf.py               # Reciprocal Rank Fusion
 │   │   ├── reranking/
-│   │   │   └── cross_encoder.py # Cross-Encoder reranking
+│   │   │   └── cross_encoder.py     # Cross-Encoder reranker with sigmoid scoring
 │   │   └── evaluation/
-│   │       └── metrics.py       # Evaluation metrics
-│   └── tests/
+│   │       └── metrics.py           # Classification & Retrieval metrics
+│   ├── tests/
+│   │   ├── test_core.py             # Unit tests (preprocessing, RRF, metrics)
+│   │   └── test_api.py              # FastAPI endpoint integration tests
+│   └── Dockerfile
 │
 ├── frontend/
-│   └── src/                     # React + Vite frontend
+│   ├── src/App.jsx                  # React + Tailwind UI (Duplicate Search & Pairwise Compare)
+│   ├── nginx.conf                   # Production reverse proxy for /api and /health
+│   ├── vite.config.js               # Dev proxy to FastAPI backend
+│   └── Dockerfile
 │
-├── notebooks/
-│   ├── 01_eda.ipynb             # Exploratory Data Analysis
-│   ├── 02_tfidf_baseline.ipynb  # TF-IDF baseline
-│   ├── 03_ml_baseline.ipynb     # Traditional ML baseline
-│   ├── 04_sentence_transformer.ipynb  # Sentence Transformer
-│   └── 05_evaluation.ipynb      # Model evaluation
-│
-├── data/                         # Dataset storage
 ├── scripts/
-│   ├── build_embeddings.py      # Build embeddings for ChromaDB
-│   └── build_bm25.py            # Build BM25 index
+│   ├── build_embeddings.py          # Index unique questions into ChromaDB
+│   ├── build_bm25.py                # Build & serialize BM25 index
+│   └── evaluate.py                  # Offline classification & retrieval evaluation
 │
-├── requirements.txt
-└── README.md
+├── notebooks/                       # EDA & baseline experiment notebooks
+├── data/                            # Dataset (questions.csv) & BM25 index
+├── models/                          # Offline evaluation results (evaluation_results.json)
+├── docker-compose.yml
+├── .env.example
+└── requirements.txt
 ```
 
-## 🚀 Getting Started
+---
+
+## Model Benchmarks
+
+Evaluated on a 1,000-pair held-out sample from `data/questions.csv` via `scripts/evaluate.py` (results saved in [evaluation_results.json](models/evaluation_results.json)):
+
+### Duplicate Classification
+
+| Model | Accuracy | Precision | Recall | F1 | ROC-AUC |
+|-------|----------|-----------|--------|----|---------|
+| TF-IDF + Cosine | 61.2% | 48.1% | 81.3% | 60.4% | 74.1% |
+| TF-IDF + Logistic Regression | 61.2% | 45.5% | 33.0% | 38.2% | 66.8% |
+| Sentence Transformer (`all-MiniLM-L6-v2`) | **77.6%** | **63.2%** | **92.3%** | **75.0%** | **89.9%** |
+| Cross-Encoder (`ms-marco-MiniLM-L-6-v2`) | 74.4% | 60.8% | 83.5% | 70.4% | 83.7% |
+
+### Retrieval & Reranking
+
+| Pipeline | Recall@1 | Recall@5 | Recall@10 | MRR |
+|----------|----------|----------|-----------|-----|
+| BM25 | 93.0% | 100.0% | 100.0% | 96.1% |
+| Dense Vector (Bi-Encoder) | 93.0% | 100.0% | 100.0% | 96.1% |
+| Hybrid (Vector + BM25 + RRF) | **94.0%** | **100.0%** | **100.0%** | **96.6%** |
+| Hybrid + Cross-Encoder | 93.0% | 99.0% | 100.0% | 95.8% |
+
+---
+
+## Getting Started
 
 ### Prerequisites
 
-- Python 3.9+
-- Node.js 18+ (for frontend)
-- 8GB+ RAM recommended
+- Python 3.12+ (or 3.9+)
+- Node.js 18+
+- Or Docker & Docker Compose
 
-### Installation
+### Option 1: Run Locally
 
-1. Clone the repository
-2. Install Python dependencies:
+1. **Install Python dependencies & NLTK data:**
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   python -c "import nltk; nltk.download('punkt'); nltk.download('punkt_tab'); nltk.download('stopwords'); nltk.download('wordnet')"
+   ```
+
+2. **Build the Vector & BM25 indexes** (using `data/questions.csv`):
+   ```bash
+   python scripts/build_bm25.py --data_path data/questions.csv --max_questions 10000
+   python scripts/build_embeddings.py --data_path data/questions.csv --max_questions 10000 --yes
+   ```
+
+3. **Start the FastAPI backend (`http://localhost:8000`):**
+   ```bash
+   cd backend
+   uvicorn app.main:app --reload --port 8000
+   ```
+
+4. **Start the React frontend (`http://localhost:3000`):**
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+### Option 2: Run with Docker Compose
+
 ```bash
-pip install -r requirements.txt
+docker-compose up --build
 ```
+- Frontend: `http://localhost:3000`
+- Backend API & Swagger docs: `http://localhost:8000/docs`
 
-3. Download spaCy model:
-```bash
-python -m spacy download en_core_web_sm
-```
+---
 
-4. Download NLTK data:
-```python
-import nltk
-nltk.download('punkt')
-nltk.download('stopwords')
-nltk.download('wordnet')
-```
+## API Endpoints
 
-### Dataset
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/health` | Service health check |
+| `GET` | `/api/stats` | Indexed document counts, active models, and evaluation metrics |
+| `POST` | `/api/predict` | Check if a question is a duplicate (`mode`: `hybrid` \| `vector` \| `bm25`, `rerank`: `bool`) |
+| `POST` | `/api/compare` | Compare two questions directly (Bi-Encoder similarity + Cross-Encoder probability) |
+| `POST` | `/api/search` | Retrieve top-K similar questions from the indexed corpus |
 
-Download the Quora Question Pairs dataset from [Kaggle](https://www.kaggle.com/c/quora-question-pairs/data) and place it in the `data/` directory.
-
-## 📊 Model Comparison
-
-| Model | F1 | Recall | Precision |
-|-------|----|--------|------------|
-| TF-IDF + Cosine | — | — | — |
-| TF-IDF + Logistic Regression | — | — | — |
-| Sentence Transformer | — | — | — |
-| Fine-tuned Sentence Transformer | — | — | — |
-| Hybrid Search | — | — | — |
-| Hybrid + Cross Encoder | — | — | — |
-
-## 🔧 API Endpoints
-
-### POST /predict
-
-Check if a question is a duplicate.
-
-**Request:**
+### Example: `POST /api/predict`
 ```json
 {
-    "question": "How can I learn Java?"
+  "question": "How can I learn Python quickly?",
+  "top_k": 5,
+  "mode": "hybrid",
+  "rerank": true
 }
 ```
 
-**Response:**
+### Example: `POST /api/compare`
 ```json
 {
-    "is_duplicate": true,
-    "confidence": 0.94
+  "question1": "How can I learn Python quickly?",
+  "question2": "What is the fastest way to learn Python programming?"
 }
 ```
 
-### POST /search
+---
 
-Search for similar questions.
-
-**Request:**
-```json
-{
-    "question": "How can I learn Java?",
-    "top_k": 5
-}
-```
-
-**Response:**
-```json
-{
-    "results": [
-        {
-            "question": "What is the best way to learn Java?",
-            "score": 0.94
-        }
-    ]
-}
-```
-
-## 📈 Evaluation Metrics
-
-- **Classification**: Accuracy, Precision, Recall, F1, ROC-AUC
-- **Retrieval**: MRR, Recall@K, Precision@K
-
-## 🧪 Development
-
-### Backend
+## Testing & Evaluation
 
 ```bash
-cd backend
-uvicorn app.main:app --reload --port 8000
+# Run unit and API tests
+pytest backend/tests -v
+
+# Run offline evaluation benchmarks
+python scripts/evaluate.py --data_path data/questions.csv --sample_size 1000
 ```
 
-### Frontend
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-## 📝 Phases Completed
-
-- [x] Phase 1: Problem understanding
-- [x] Phase 2: Dataset exploration
-- [x] Phase 3: TF-IDF baseline
-- [x] Phase 4: Traditional ML baseline
-- [ ] Phase 5: Word embeddings
-- [x] Phase 6: Sentence Transformers
-- [ ] Phase 7: Fine-tuning
-- [x] Phase 8: Vector database
-- [x] Phase 9: Semantic retrieval
-- [x] Phase 10: Cross-Encoder reranking
-- [x] Phase 11: Duplicate classification
-- [x] Phase 12: Hybrid retrieval
-- [x] Phase 13: FastAPI backend
-- [x] Phase 14: React frontend
-- [x] Phase 15: Evaluation
-- [ ] Phase 16: Model comparison
-- [ ] Phase 17: Error analysis
-- [ ] Phase 18: Optimization
-
-## 🤝 Contributing
-
-This is a learning project. Follow the phased approach outlined in the project description.
-
-## 📄 License
+## License
 
 MIT License

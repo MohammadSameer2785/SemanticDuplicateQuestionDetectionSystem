@@ -95,8 +95,8 @@ class ChromaRetriever:
         Returns:
             List of search results with scores
         """
-        # Generate query embedding
-        query_embedding = self.encoder.encode(query).tolist()
+        # Generate query embedding (encode returns shape (1, dim) for a single string)
+        query_embedding = self.encoder.encode(query)[0].tolist()
         
         # Search in ChromaDB
         results = self.collection.query(
